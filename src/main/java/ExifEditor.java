@@ -15,7 +15,9 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -48,8 +50,9 @@ public class ExifEditor {
                 case "1" -> runTimeOffsetMode(scanner);
                 case "2" -> runFileTimeMode(scanner);
                 case "3" -> runExifCopyMode(scanner);
+                case "4" -> runExifTimeToFileTimesMode(scanner);
                 case "0" -> System.out.println("已退出。");
-                default -> System.out.println("无效选项，请输入 0、1、2 或 3。");
+                default -> System.out.println("无效选项，请输入 0、1、2、3 或 4。");
             }
         } catch (DateTimeParseException e) {
             System.out.println("时间格式错误，请使用 yyyy-MM-dd HH:mm:ss。");
@@ -63,6 +66,7 @@ public class ExifEditor {
         System.out.println("1. 按参考时间差批量校正 EXIF 拍摄时间");
         System.out.println("2. 将文件最后修改时间写入 EXIF 拍摄时间");
         System.out.println("3. 将 A 目录下同名文件的完整 EXIF 写入 B 目录文件");
+        System.out.println("4. 将 EXIF 拍摄时间写入文件创建时间和最后修改时间");
         System.out.println("0. 退出");
         System.out.print("请输入选项：");
     }
@@ -179,6 +183,44 @@ public class ExifEditor {
                 result.success++;
             } catch (Exception e) {
                 printFileError(sourceFile, e);
+                result.failed++;
+            }
+        }
+        printSummary(result, modify);
+    }
+
+    private static void runExifTimeToFileTimesMode(Scanner scanner) {
+        File directory = readDirectory(scanner, "请输入图片目录", DEFAULT_DIRECTORY);
+        if (directory == null) {
+            return;
+        }
+
+        boolean modify = readModifyOperation(scanner);
+        BatchResult result = new BatchResult();
+        for (File imageFile : listJpegFiles(directory)) {
+            try {
+                LocalDateTime exifTime = readOriginalTime(imageFile);
+                FileTime fileTime = FileTime.from(
+                        exifTime.atZone(ZoneId.systemDefault()).toInstant());
+
+                if (modify) {
+                    BasicFileAttributeView attributeView = Files.getFileAttributeView(
+                            imageFile.toPath(), BasicFileAttributeView.class);
+                    if (attributeView == null) {
+                        throw new IOException("当前文件系统不支持基础时间属性");
+                    }
+
+                    // 第一个参数是最后修改时间，第三个参数是创建时间；访问时间保持不变。
+                    attributeView.setTimes(fileTime, null, fileTime);
+                    System.out.println("[完成] " + imageFile.getName() + " -> 创建/修改时间 "
+                            + exifTime.format(INPUT_TIME_FORMATTER));
+                } else {
+                    System.out.println("[预览] " + imageFile.getName() + " -> 创建/修改时间 "
+                            + exifTime.format(INPUT_TIME_FORMATTER));
+                }
+                result.success++;
+            } catch (Exception e) {
+                printFileError(imageFile, e);
                 result.failed++;
             }
         }
